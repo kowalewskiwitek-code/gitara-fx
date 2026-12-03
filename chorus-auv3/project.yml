@@ -1,0 +1,46 @@
+# Projekt Xcode generowany przez XcodeGen:  brew install xcodegen && xcodegen generate
+name: BBDChorus
+options:
+  bundleIdPrefix: pl.diyfx
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+targets:
+  BBDChorus:
+    type: application
+    platform: iOS
+    sources:
+      - App
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: pl.diyfx.bbdchorus
+        INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - target: BBDChorusExtension
+        embed: true
+  BBDChorusExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Extension
+      - path: DSP
+    settings:
+      base:
+        PRODUCT_NAME: BBDChorusExtension
+        PRODUCT_BUNDLE_IDENTIFIER: pl.diyfx.bbdchorus.auv3
+        INFOPLIST_FILE: Extension/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_OBJC_BRIDGING_HEADER: Extension/BBDChorus-Bridging-Header.h
+        HEADER_SEARCH_PATHS: $(SRCROOT)/DSP
+        GCC_C_LANGUAGE_STANDARD: c11
+        GCC_OPTIMIZATION_LEVEL: s
+        APPLICATION_EXTENSION_API_ONLY: YES

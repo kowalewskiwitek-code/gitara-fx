@@ -1,0 +1,73 @@
+# Vintage Ensemble – chorus/vibrato w stylu Boss CE-1 (wtyczka AUv3 dla GarageBand na iPhone/iPad): testuje silnik dźwięku,
+# buduje niepodpisany plik IPA i wystawia go pod stałym linkiem (wydanie „chorus-ios”):
+# https://github.com/kowalewskiwitek-code/gitara-fx/releases/download/chorus-ios/BBDChorus.ipa
+# Plik IPA trzeba podpisać własnym Apple ID przy instalacji (np. Sideloadly) – patrz chorus-auv3/README.md.
+name: Vintage Ensemble – iOS (AUv3)
+
+on:
+  push:
+    paths: ["chorus-auv3/**", ".github/workflows/chorus-ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: chorus-ios
+  cancel-in-progress: true
+
+jobs:
+  dsp-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test silnika dźwięku
+        working-directory: chorus-auv3/Tests
+        run: |
+          mkdir -p wav
+          cc -O2 -std=c11 -Wall -Wextra -Werror -I../DSP dsp_test.c ../DSP/ChorusDSP.c -lm -o dsp_test
+          ./dsp_test wav
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VintageEnsemble-probki-wav
+          path: chorus-auv3/Tests/wav/*.wav
+
+  ios:
+    needs: dsp-test
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wygeneruj projekt Xcode
+        working-directory: chorus-auv3
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Zbuduj (bez podpisu)
+        working-directory: chorus-auv3
+        run: |
+          xcodebuild -project BBDChorus.xcodeproj -scheme BBDChorus -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Spakuj IPA
+        working-directory: chorus-auv3
+        run: |
+          APP=build/Build/Products/Release-iphoneos/BBDChorus.app
+          test -d "$APP/PlugIns/BBDChorusExtension.appex" || { echo "Brak rozszerzenia Audio Unit w aplikacji"; exit 1; }
+          plutil -p "$APP/PlugIns/BBDChorusExtension.appex/Info.plist" | grep -q AudioComponents
+          mkdir -p Payload && cp -R "$APP" Payload/
+          zip -qry ../BBDChorus.ipa Payload
+      - name: Opublikuj IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view chorus-ios >/dev/null 2>&1 || gh release create chorus-ios --prerelease --target "$GITHUB_SHA" \
+            --title "Vintage Ensemble – chorus w stylu CE-1 dla GarageBand (iPhone/iPad)" \
+            --notes "Niepodpisany plik IPA. Zainstaluj go przez Sideloadly (albo AltStore) z własnym Apple ID – instrukcja w chorus-auv3/README.md."
+          gh release upload chorus-ios BBDChorus.ipa --clobber
+          echo "Zbudowano z $GITHUB_REF_NAME @ ${GITHUB_SHA::7}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BBDChorus-ipa
+          path: BBDChorus.ipa

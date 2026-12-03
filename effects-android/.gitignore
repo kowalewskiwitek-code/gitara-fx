@@ -1,0 +1,11 @@
+.gradle/
+build/
+app/build/
+app/.cxx/
+local.properties
+*.iml
+.idea/
+dsp/tests/wav/
+dsp/tests/lofi_test
+dsp/tests/chain_test
+dsp/tests/*.o
