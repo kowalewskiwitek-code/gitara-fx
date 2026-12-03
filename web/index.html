@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Gitara FX</title>
+  <meta name="description" content="Efekty gitarowe w przeglądarce: Vintage Ensemble (chorus/vibrato w stylu CE-1) i Lo-Fi Codec.">
+  <meta name="theme-color" content="#121418">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Gitara FX">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <h1>Gitara FX</h1>
+
+    <section class="card" id="audio">
+      <h2>Dźwięk</h2>
+      <div class="row">
+        <button id="start" class="big">Start</button>
+        <div>
+          <div id="state">Zatrzymany</div>
+          <div id="details" class="muted small"></div>
+        </div>
+      </div>
+      <div class="meter"><span>Wejście</span><div class="bar"><i id="meterIn"></i></div><b id="clipIn"></b></div>
+      <div class="meter"><span>Wyjście</span><div class="bar"><i id="meterOut"></i></div><b id="clipOut"></b></div>
+      <div id="gainSlot"></div>
+      <label class="field">Wejście audio
+        <select id="device"><option value="">Domyślne (interfejs USB, jeśli jest)</option></select>
+      </label>
+      <div class="field">Kanał wejścia interfejsu
+        <div class="chips" id="channel">
+          <button data-v="0">Kanał 1</button><button data-v="1">Kanał 2</button><button data-v="2">Oba</button>
+        </div>
+      </div>
+      <p class="warn small">Graj na słuchawkach – głośnik telefonu i mikrofon dadzą sprzężenie.</p>
+    </section>
+
+    <section class="card">
+      <h2>Nagrywanie</h2>
+      <div class="row">
+        <button id="record" disabled>Nagrywaj</button>
+        <span id="recTime" class="rec"></span>
+      </div>
+      <div class="row" id="recActions" hidden>
+        <button id="share">Udostępnij</button>
+        <a id="download" class="button" download>Pobierz WAV</a>
+      </div>
+      <p class="muted small">Nagrywa to, co słyszysz (z efektami), do pliku WAV – np. do zaimportowania w GarageBand.</p>
+    </section>
+
+    <p id="message" class="warn" hidden></p>
+
+    <section class="card fx" id="ensemble">
+      <header>
+        <div><h3>Vintage Ensemble</h3><p class="muted small">Chorus i vibrato w stylu Boss CE-1</p></div>
+        <label class="switch"><input type="checkbox" id="ensOn"><span></span></label>
+      </header>
+      <div class="controls"></div>
+      <button class="link reset" data-effect="1">Ustawienia domyślne</button>
+    </section>
+
+    <section class="card fx" id="lofi">
+      <header>
+        <div><h3>Lo-Fi Codec</h3><p class="muted small">Zepsuty cyfrowy dźwięk: kodek, pakiety, filtr, pogłos</p></div>
+        <label class="switch"><input type="checkbox" id="lofiOn"><span></span></label>
+      </header>
+      <div class="controls"></div>
+      <button id="freeze" class="freeze">FREEZE</button>
+      <button class="link reset" data-effect="2">Ustawienia domyślne</button>
+    </section>
+
+    <p class="muted small">Tor: gitara → Vintage Ensemble → Lo-Fi Codec → wyjście. Efekty to własne implementacje
+      w duchu klasycznych pedałów; liczą się w Twojej przeglądarce (WebAssembly), nic nie jest wysyłane.
+      Na iPhonie: Udostępnij → „Do ekranu początkowego”, żeby mieć ją jak aplikację.</p>
+  </main>
+  <script src="app.js" type="module"></script>
+</body>
+</html>

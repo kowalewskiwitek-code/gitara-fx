@@ -1,0 +1,60 @@
+# Gitara FX w przeglądarce: buduje fx.wasm z silników C, testuje (zgodność z natywnym C + Chromium)
+# i publikuje stronę na GitHub Pages: https://kowalewskiwitek-code.github.io/gitara-fx/
+# Jednorazowo: Settings → Pages → Source: „GitHub Actions” (repozytorium musi być publiczne na darmowym planie).
+name: Gitara FX – strona (GitHub Pages)
+
+on:
+  push:
+    paths: ["web/**", "chorus-auv3/DSP/**", "effects-android/dsp/**", ".github/workflows/web.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Narzędzia (clang, wasm-ld, Playwright)
+        run: |
+          command -v wasm-ld >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q lld)
+          command -v clang >/dev/null || sudo apt-get install -y -q clang
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1
+          npx --prefix "$RUNNER_TEMP/pw" playwright install --with-deps chromium
+          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+      - name: Budowa i testy
+        run: web/tests/run.sh "$RUNNER_TEMP/zrzut.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zrzut-strony
+          path: ${{ runner.temp }}/zrzut.png
+      - name: Przygotuj stronę
+        run: |
+          mkdir -p "$RUNNER_TEMP/site"
+          cp web/index.html web/app.js web/worklet.js web/style.css web/fx.wasm web/manifest.webmanifest \
+             web/icon.svg web/icon-180.png web/icon-512.png "$RUNNER_TEMP/site/"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
