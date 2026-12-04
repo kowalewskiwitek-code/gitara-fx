@@ -18,6 +18,8 @@ https://kowalewskiwitek-code.github.io/gitara-fx/
 Otwórz w Safari na iPhonie (iOS 15+), podłącz interfejs USB i słuchawki, naciśnij Start.
 Udostępnij → „Do ekranu początkowego” – strona działa wtedy jak aplikacja. Nie wymaga podpisywania co 7 dni.
 Opóźnienie jest zwykle większe niż w aplikacji natywnej (strona pokazuje je na ekranie).
+Po przejściu do innej aplikacji i powrocie dźwięk wraca sam (jak w stroiku): strona wznawia go albo
+otwiera wejście na nowo, gdy iOS je odciął; jeśli iOS wymaga dotknięcia, wystarczy stuknąć ekran.
 Działa jako samodzielna strona, nie jako wtyczka w GarageBand – nagranie WAV można zaimportować do GarageBand.
 
 Strona publikuje się sama (`.github/workflows/web.yml`) po każdej zmianie – wymaga publicznego repozytorium

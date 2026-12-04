@@ -75,6 +75,56 @@ try {
   check(rec.seconds > 1.5 && rec.seconds < 3, `długość nagrania ${rec.seconds.toFixed(2)} s`);
   check(rec.rms > 0.001, `nagranie nie jest ciszą (RMS ${rec.rms.toFixed(4)})`);
 
+  // ---- Powrót z tła (jak iOS): wstrzymanie, odcięty mikrofon, cicha przerwa, przerwane nagrywanie ----
+  const setVisibility = (state) => page.evaluate((st) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => st });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  const trackId = () => page.evaluate(() => window.gitaraFx.engine.stream?.getAudioTracks()[0]?.id);
+  const isRunning = () => page.evaluate(() => window.gitaraFx.engine.ctx?.state === 'running'
+    && document.getElementById('state').textContent.startsWith('Działa'));
+
+  // 1. System wstrzymał dźwięk; UI pokazuje „Wstrzymany”, powrót do karty wznawia.
+  await page.evaluate(() => window.gitaraFx.engine.ctx.suspend());
+  await page.waitForTimeout(1300);
+  const paused = await page.textContent('#state');
+  check(paused.startsWith('Wstrzymany') && (await page.textContent('#start')) === 'Wznów', `wstrzymanie widoczne („${paused}”)`);
+  await setVisibility('hidden');
+  await setVisibility('visible');
+  await page.waitForFunction(() => window.gitaraFx.engine.ctx?.state === 'running', null, { timeout: 5000 });
+  check(await isRunning(), 'wznowienie po powrocie do karty');
+
+  // 2. iOS zakończył ślad mikrofonu w tle → po powrocie wejście otwiera się na nowo.
+  const id1 = await trackId();
+  await setVisibility('hidden');
+  await page.evaluate(() => { const t = window.gitaraFx.engine.stream.getAudioTracks()[0]; t.stop(); t.dispatchEvent(new Event('ended')); });
+  await setVisibility('visible');
+  await page.waitForFunction((old) => {
+    const e = window.gitaraFx.engine; const t = e.stream?.getAudioTracks()[0];
+    return t && t.id !== old && t.readyState === 'live' && e.ctx?.state === 'running';
+  }, id1, { timeout: 8000 });
+  await page.waitForTimeout(1200);
+  check(await isRunning(), 'mikrofon otwarty ponownie po zakończeniu śladu');
+  check(await page.$eval('#meterIn', (e) => parseFloat(e.style.width)) > 1, 'wejście znów daje sygnał');
+
+  // 3. Ciche odcięcie w trakcie nagrywania (sama cyfrowa cisza, bez zdarzenia) → strażnik restartuje,
+  //    a nagranie zostaje zapisane.
+  await page.click('#record');
+  await page.waitForTimeout(800);
+  const id2 = await trackId();
+  await page.evaluate(() => window.gitaraFx.engine.stream.getAudioTracks()[0].stop());
+  await page.waitForFunction((old) => {
+    const t = window.gitaraFx.engine.stream?.getAudioTracks()[0];
+    return t && t.id !== old && t.readyState === 'live';
+  }, id2, { timeout: 15000 });
+  await page.waitForFunction(() => window.gitaraFx.engine.ctx?.state === 'running', null, { timeout: 5000 });
+  check(true, 'strażnik ciszy uruchomił wejście ponownie');
+  check(!(await page.$eval('#recActions', (e) => e.hidden)), 'przerwane nagrywanie zapisane');
+  const msg = await page.textContent('#message');
+  check(msg.includes('Nagrywanie przerwane'), `komunikat o przerwanym nagraniu („${msg}”)`);
+  const recSize = await page.evaluate(() => window.gitaraFx.recorder.blob.size);
+  check(recSize > 44 + 48000, `przerwane nagranie ma dane (${recSize} B)`);
+
   await page.click('#freeze');
   if (process.argv[2]) {
     await page.waitForTimeout(300);

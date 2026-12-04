@@ -133,9 +133,9 @@ function build() {
   $('device').addEventListener('change', () => {
     deviceId = $('device').value;
     localStorage.setItem('gitarafx.device', deviceId);
-    if (engine.ctx) { stop(); start(); }
+    if (engine.wanted) { closeAudio(); openAudio(); }
   });
-  $('start').addEventListener('click', () => (engine.ctx ? stop() : start()));
+  $('start').addEventListener('click', onStartButton);
   $('record').addEventListener('click', () => (recorder.on ? stopRecording() : startRecording()));
   $('share').addEventListener('click', shareRecording);
   refreshDim();
@@ -156,21 +156,54 @@ function message(text) {
 }
 
 // ---- Silnik ---------------------------------------------------------------------------------
+// Cykl życia jak w stroiku (Guitar-TUNER, „auto-resume”): iOS wstrzymuje dźwięk albo odcina mikrofon,
+// gdy strona jest w tle, przy połączeniu czy Siri. Po powrocie silnik sam wraca do pracy.
 
-const engine = { ctx: null, node: null, stream: null, source: null, wakeLock: null, sampleRate: 0, lofiLatency: 512 };
+const engine = {
+  ctx: null, node: null, stream: null, source: null, wakeLock: null, sampleRate: 0, lofiLatency: 512,
+  wanted: false,     // użytkownik nacisnął Start (i nie nacisnął Stop)
+  starting: false,
+  lastSound: 0,      // ostatni blok wejścia, który nie był cyfrową ciszą
+  lastRevive: 0,
+};
 let wasmBytes = null;
 const meters = { in: 0, out: 0 };
+const withTimeout = (promise, ms) => Promise.race([promise, new Promise((r) => setTimeout(r, ms))]);
 
+async function keepAwake() {
+  if (!engine.wanted || document.visibilityState !== 'visible' || (engine.wakeLock && !engine.wakeLock.released)) return;
+  try { engine.wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* nieobsługiwane */ }
+}
+
+// Start z przycisku.
 async function start() {
+  engine.wanted = true;
   message('');
-  // Na iPhonie AudioContext musi powstać bezpośrednio w obsłudze stuknięcia.
+  await openAudio();
+}
+
+// Stop z przycisku.
+function stop() {
+  engine.wanted = false;
+  closeAudio();
+  message('');
+  setRunningUi('stopped');
+}
+
+async function openAudio() {
+  if (engine.starting) return;
+  engine.starting = true;
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC || !navigator.mediaDevices?.getUserMedia) {
     message('Ta przeglądarka nie obsługuje przetwarzania dźwięku na żywo. Na iPhonie użyj Safari (iOS 15 lub nowszy).');
+    engine.wanted = false;
+    engine.starting = false;
     return;
   }
+  // Na iPhonie AudioContext musi powstać bezpośrednio w obsłudze stuknięcia (jeśli jest stuknięcie).
   const ctx = new AC({ latencyHint: 'interactive' });
   engine.ctx = ctx;
+  ctx.resume().catch(() => {});
   setRunningUi('starting');
   try {
     if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
@@ -186,7 +219,7 @@ async function start() {
       stream = await navigator.mediaDevices.getUserMedia(constraints);
     } catch (err) {
       if (err.name !== 'OverconstrainedError' || !deviceId) throw err;
-      deviceId = ''; // urządzenie zniknęło – domyślne
+      deviceId = ''; // wybrane urządzenie zniknęło – domyślne
       delete constraints.audio.deviceId;
       stream = await navigator.mediaDevices.getUserMedia(constraints);
     }
@@ -205,48 +238,89 @@ async function start() {
     engine.source = ctx.createMediaStreamSource(stream);
     engine.source.connect(node);
     node.connect(ctx.destination);
-    await ctx.resume();
+    // Bez stuknięcia (powrót z tła) resume() może czekać w nieskończoność – nie blokujemy się.
+    await withTimeout(ctx.resume(), 600);
     stream.getAudioTracks()[0]?.addEventListener('ended', () => {
-      stop();
-      message('Wejście audio zostało odłączone. Podłącz interfejs i naciśnij Start.');
+      // iOS kończy ślad mikrofonu w tle albo po odłączeniu interfejsu – otwieramy wejście ponownie.
+      if (document.visibilityState === 'visible') revive();
     });
-    try { engine.wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* nieobsługiwane */ }
     engine.sampleRate = ctx.sampleRate;
+    engine.lastSound = performance.now();
+    keepAwake();
     await listDevices();
-    setRunningUi('running');
+    setRunningUi(ctx.state === 'running' ? 'running' : 'paused');
   } catch (err) {
-    stop();
+    closeAudio();
+    engine.wanted = false;
+    setRunningUi('stopped');
     const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
     message(denied
       ? 'Brak zgody na dostęp do wejścia audio. Zezwól w ustawieniach przeglądarki (Safari: aA → Ustawienia witryny → Mikrofon).'
       : `Nie udało się uruchomić dźwięku: ${err?.message || err}`);
+  } finally {
+    engine.starting = false;
   }
 }
 
-function stop() {
-  if (recorder.on) stopRecording();
+function closeAudio() {
+  if (recorder.on) finishRecording(true); // zapisz to, co już nagrane
   try { engine.source?.disconnect(); engine.node?.disconnect(); } catch { /* już rozłączone */ }
+  if (engine.node) engine.node.port.onmessage = null;
   engine.stream?.getTracks().forEach((t) => t.stop());
   engine.ctx?.close().catch(() => {});
   engine.wakeLock?.release().catch(() => {});
   Object.assign(engine, { ctx: null, node: null, stream: null, source: null, wakeLock: null });
   meters.in = meters.out = 0;
   drawMeters();
-  setRunningUi('stopped');
+}
+
+// Przywraca dźwięk po powrocie z tła, połączeniu, Siri itp.
+async function revive() {
+  if (!engine.wanted || engine.starting) return;
+  const ctx = engine.ctx;
+  const track = engine.stream?.getAudioTracks()[0];
+  const running = ctx && ctx.state === 'running';
+  const dead = !ctx || ctx.state === 'closed' || !track || track.readyState === 'ended'
+    || (running && performance.now() - engine.lastSound > 2500); // sama cyfrowa cisza = system odciął wejście
+  if (dead && performance.now() - engine.lastRevive < 5000) return; // nie męczymy mikrofonu
+  if (dead) {
+    engine.lastRevive = performance.now();
+    closeAudio();
+    await openAudio();
+    return;
+  }
+  if (!running) await withTimeout(ctx.resume().catch(() => {}), 500);
+  keepAwake();
+  setRunningUi(ctx.state === 'running' ? 'running' : 'paused');
+}
+
+async function onStartButton() {
+  const ctx = engine.ctx;
+  if (engine.wanted && ctx && ctx.state !== 'running' && !engine.starting) {
+    // Wstrzymany przez system – to stuknięcie wystarczy, żeby wznowić.
+    await withTimeout(ctx.resume().catch(() => {}), 500);
+    if (ctx.state === 'running') { engine.lastSound = performance.now(); setRunningUi('running'); return; }
+    closeAudio();
+    await openAudio();
+    return;
+  }
+  if (engine.wanted) stop(); else start();
 }
 
 function onWorkletMessage(m) {
   if (m.type === 'ready') {
     engine.lofiLatency = m.lofiLatency;
-    setRunningUi('running');
+    setRunningUi(engine.ctx?.state === 'running' ? 'running' : 'paused');
   } else if (m.type === 'meter') {
+    if (m.input > 0) engine.lastSound = performance.now();
     meters.in = Math.max(m.input, meters.in * 0.85);
     meters.out = Math.max(m.output, meters.out * 0.85);
     drawMeters();
   } else if (m.type === 'rec') {
+    if (!recorder.collecting) return;
     recorder.chunks.push([m.l, m.r]);
     recorder.frames += m.l.length;
-    if (m.last) finishRecording();
+    if (m.last) finishRecording(false);
   } else if (m.type === 'error') {
     stop();
     message(`Błąd silnika dźwięku: ${m.message}`);
@@ -280,15 +354,16 @@ function latencyMs() {
 
 function setRunningUi(state) {
   const btn = $('start');
-  btn.textContent = state === 'stopped' ? 'Start' : 'Stop';
-  btn.classList.toggle('stop', state !== 'stopped');
-  $('record').disabled = state !== 'running';
-  $('device').disabled = false;
+  btn.textContent = state === 'stopped' ? 'Start' : state === 'paused' ? 'Wznów' : 'Stop';
+  btn.classList.toggle('stop', state === 'running' || state === 'starting');
+  $('record').disabled = state !== 'running' && !recorder.on;
   if (state === 'stopped') {
     $('state').textContent = 'Zatrzymany';
     $('details').textContent = '';
   } else if (state === 'starting') {
     $('state').textContent = 'Uruchamianie…';
+  } else if (state === 'paused') {
+    $('state').textContent = 'Wstrzymany – dotknij ekranu, aby wznowić';
   } else {
     const track = engine.stream?.getAudioTracks()[0];
     $('state').textContent = `Działa · opóźnienie ok. ${latencyMs()} ms`;
@@ -303,8 +378,7 @@ async function listDevices() {
     sel.length = 1;
     devices.forEach((d, n) => {
       if (!d.deviceId || d.deviceId === 'default') return;
-      const o = new Option(d.label || `Wejście ${n + 1}`, d.deviceId);
-      sel.add(o);
+      sel.add(new Option(d.label || `Wejście ${n + 1}`, d.deviceId));
     });
     sel.value = deviceId && [...sel.options].some((o) => o.value === deviceId) ? deviceId : '';
   } catch { /* lista urządzeń niedostępna */ }
@@ -313,19 +387,29 @@ async function listDevices() {
 navigator.mediaDevices?.addEventListener?.('devicechange', () => listDevices());
 
 document.addEventListener('visibilitychange', () => {
-  // Safari wstrzymuje dźwięk w tle; po powrocie wznawiamy.
-  if (document.visibilityState === 'visible' && engine.ctx && engine.ctx.state !== 'running') {
-    engine.ctx.resume().catch(() => message('Dźwięk został wstrzymany. Naciśnij Stop i Start.'));
+  if (document.visibilityState === 'visible') { keepAwake(); setTimeout(revive, 400); }
+});
+window.addEventListener('pageshow', (e) => { if (e.persisted) setTimeout(revive, 400); });
+// Każde stuknięcie wznawia dźwięk wstrzymany przez iOS.
+document.addEventListener('pointerdown', () => {
+  const ctx = engine.ctx;
+  if (engine.wanted && ctx && ctx.state !== 'running' && ctx.state !== 'closed') {
+    ctx.resume().then(() => { if (ctx.state === 'running') { engine.lastSound = performance.now(); setRunningUi('running'); } }).catch(() => {});
   }
 });
+// Wejście, które przez dłuższą chwilę daje samą cyfrową ciszę, zostało odcięte przez system.
+setInterval(() => {
+  if (engine.wanted && engine.node && engine.ctx?.state === 'running' && document.visibilityState === 'visible'
+    && performance.now() - engine.lastSound > 2500) revive();
+}, 1500);
 
 // ---- Nagrywanie ----------------------------------------------------------------------------
 
-const recorder = { on: false, chunks: [], frames: 0, blob: null, url: null, name: '' };
+const recorder = { on: false, collecting: false, chunks: [], frames: 0, blob: null, url: null, name: '' };
 
 function startRecording() {
   if (!engine.node) return;
-  Object.assign(recorder, { on: true, chunks: [], frames: 0 });
+  Object.assign(recorder, { on: true, collecting: true, chunks: [], frames: 0 });
   $('recActions').hidden = true;
   $('record').textContent = 'Zatrzymaj nagrywanie';
   $('record').classList.add('stop');
@@ -337,11 +421,20 @@ function stopRecording() {
   recorder.on = false;
   $('record').textContent = 'Nagrywaj';
   $('record').classList.remove('stop');
-  if (engine.node) engine.node.port.postMessage({ type: 'record', on: false });
-  else finishRecording();
+  if (engine.node) engine.node.port.postMessage({ type: 'record', on: false }); // ostatnia paczka → finishRecording
+  else finishRecording(false);
 }
 
-function finishRecording() {
+// `interrupted`: dźwięk zatrzymał się w trakcie nagrywania – zapisujemy to, co już dotarło.
+function finishRecording(interrupted) {
+  if (!recorder.collecting) return;
+  recorder.collecting = false;
+  if (recorder.on) {
+    recorder.on = false;
+    $('record').textContent = 'Nagrywaj';
+    $('record').classList.remove('stop');
+  }
+  if (interrupted) message('Nagrywanie przerwane (dźwięk się zatrzymał) – zapisano to, co nagrane.');
   const blob = encodeWav(recorder.chunks, recorder.frames, engine.sampleRate || 48000);
   recorder.chunks = [];
   if (recorder.url) URL.revokeObjectURL(recorder.url);
@@ -381,5 +474,5 @@ function encodeWav(chunks, frames, rate) {
 }
 
 build();
-setInterval(() => { if (engine.node && engine.ctx?.state === 'running') setRunningUi('running'); }, 1000);
-window.gitaraFx = { engine, values, recorder, setParam }; // do testów i diagnostyki
+setInterval(() => { if (engine.wanted && engine.node && !engine.starting) setRunningUi(engine.ctx?.state === 'running' ? 'running' : 'paused'); }, 1000);
+window.gitaraFx = { engine, values, recorder, setParam, revive }; // do testów i diagnostyki

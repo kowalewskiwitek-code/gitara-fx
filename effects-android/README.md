@@ -50,7 +50,8 @@ Wymagany Android 10 lub nowszy. Aktualizacje instalują się na poprzednią wers
 
 Opóźnienie zależy od telefonu: aplikacja pokazuje je na ekranie. Poniżej ok. 20 ms gra się wygodnie.
 Gdy aplikacja zejdzie do tła, dźwięk się zatrzymuje (Android nie pozwala na wejście audio w tle bez
-dodatkowej usługi) – po powrocie naciśnij Start.
+dodatkowej usługi), a po powrocie do aplikacji startuje sam z tymi samymi urządzeniami. Trwające nagranie
+zostaje przy wyjściu zapisane.
 
 ## Budowanie i testy
 

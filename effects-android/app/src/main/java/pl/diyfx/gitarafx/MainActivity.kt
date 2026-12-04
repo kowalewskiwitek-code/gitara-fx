@@ -55,6 +55,11 @@ class MainActivity : ComponentActivity() {
     private val outputs = mutableStateListOf<AudioDevice>()
     private lateinit var audioManager: AudioManager
 
+    // Wznowienie po powrocie z tła (Android nie daje wejścia audio aplikacji w tle).
+    private var resumeOnStart = false
+    private var lastInputId = 0
+    private var lastOutputId = 0
+
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = refreshDevices()
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = refreshDevices()
@@ -77,9 +82,30 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Android nie pozwala na wejście audio w tle bez usługi pierwszoplanowej – zatrzymujemy się czysto.
-        if (recording.value) stopRecording()
+        // Android nie pozwala na wejście audio w tle bez usługi pierwszoplanowej – zatrzymujemy się czysto
+        // i wracamy sami, gdy aplikacja znów będzie na ekranie.
+        if (recording.value) {
+            stopRecording()
+            if (lastRecording.value != null) {
+                message.value = "Nagrywanie zatrzymane przy wyjściu z aplikacji – zapisano w: Pobrane/Gitara FX"
+            }
+        }
+        resumeOnStart = engineRunning.value
         if (engineRunning.value) stopEngine()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (resumeOnStart && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            resumeOnStart = false
+            refreshDevices()
+            // Wybrane wcześniej urządzenie mogło zniknąć (odłączony interfejs) – wtedy domyślne.
+            val inId = if (inputs.any { it.id == lastInputId }) lastInputId else 0
+            val outId = if (outputs.any { it.id == lastOutputId }) lastOutputId else 0
+            val note = message.value // np. informacja o zapisanym nagraniu – niech zostanie
+            startEngine(inId, outId)
+            if (engineRunning.value && note != null) message.value = note
+        }
     }
 
     override fun onDestroy() {
@@ -119,6 +145,8 @@ class MainActivity : ComponentActivity() {
         store.pushAll()
         NativeAudio.setInputChannel(store.inputChannel)
         val result = NativeAudio.start(inputId, outputId)
+        lastInputId = inputId
+        lastOutputId = outputId
         if (result == 0) {
             engineRunning.value = true
             message.value = null
